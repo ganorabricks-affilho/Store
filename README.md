@@ -77,7 +77,13 @@ python3 -m http.server 8080
 # Visit http://localhost:8080
 ```
 
-## Parts $10+ from LotLedger
+## Part photos
+
+Parts and photos are picked in Lotledger, under **Inventory > Website**. Its **Update website** button rewrites the part pages here and pushes them, and parts that sell out come off by themselves. Lotledger renders the pages with `publish()` in `scripts/build_highlights.py`, so change the page layout there.
+
+After Lotledger's first update, the commands in the next section stop working on purpose.
+
+## Parts $10+ from LotLedger (before Lotledger publishes)
 
 The parts page is built from the BrickLink inventory already stored in LotLedger (`store_inventory`). A lot is included when it is for sale, still in stock, and the unit price is $10.000 or more.
 
