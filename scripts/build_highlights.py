@@ -31,6 +31,10 @@ Later builds keep it until it is no longer for sale.
 
 `clean --lot` deletes every photo for that BrickLink lot id and takes those
 pictures off the Parts $10+ pages. The listing itself stays.
+
+Lotledger can publish these pages by itself: its Website page calls
+`publish()` below. After its first update, the commands above stop, so they
+cannot overwrite the parts picked in Lotledger.
 """
 
 from __future__ import annotations
@@ -56,6 +60,25 @@ STORE = "Ganorabricks"
 PHOTO_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".heic", ".gif"}
 LOT_FILE = re.compile(r"^(\d+)_(\d+)(\.[A-Za-z0-9]+)$")
 MAX_UPLOAD = 20 * 1024 * 1024
+# Lotledger checks this before it calls publish(). Raise it on a breaking change.
+PUBLISH_VERSION = 1
+# highlights.json is public. Storage remarks and prices must stay out of it.
+PUBLIC_FIELDS = (
+    "id",
+    "item_no",
+    "name",
+    "title",
+    "color",
+    "condition",
+    "qty",
+    "description",
+    "image_url",
+    "bricklink_url",
+    "brickowl_url",
+    "photos",
+    "photo_page",
+    "pinned",
+)
 
 
 def money3(millis: int) -> str:
@@ -480,15 +503,48 @@ def save_lot_photo(lot_id: str, data: bytes, filename: str) -> Path:
     return dest
 
 
-def write_site(lots: list[dict], min_milli: int) -> None:
+def public_lot(lot: dict) -> dict:
+    return {field: lot[field] for field in PUBLIC_FIELDS if field in lot}
+
+
+def managed_by_lotledger() -> bool:
+    try:
+        payload = json.loads(DATA_PATH.read_text())
+    except (OSError, ValueError):
+        return False
+    return isinstance(payload, dict) and payload.get("managed_by") == "lotledger"
+
+
+def publish(lots: list[dict], publisher: str) -> None:
+    """Write the site from the parts picked in Lotledger, in the order given.
+
+    Each lot lists its photos, already saved in PHOTO_DIR. Pages and photos
+    that no lot uses are deleted.
+    """
+    for lot in lots:
+        if not re.fullmatch(r"\d+", str(lot.get("id") or "")):
+            raise ValueError("Every part needs a BrickLink lot id made of digits.")
+        for photo in lot.get("photos") or []:
+            if not (SITE / photo).is_file():
+                raise ValueError(f"Photo {photo} for lot {lot['id']} is missing.")
+    write_site(lots, None, {"managed_by": "lotledger", "publisher": publisher})
+    used = {Path(photo).name for lot in lots for photo in lot.get("photos") or []}
+    for path in PHOTO_DIR.iterdir():
+        if LOT_FILE.match(path.name) and path.name not in used:
+            path.unlink()
+
+
+def write_site(lots: list[dict], min_milli: int | None, extra: dict | None = None) -> None:
     PHOTO_DIR.mkdir(parents=True, exist_ok=True)
     PAGE_DIR.mkdir(parents=True, exist_ok=True)
     payload = {
         "generated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        "min_milli": min_milli,
         "photo_dir": "docs/assets/parts/highlights",
-        "items": lots,
+        **(extra or {}),
+        "items": [public_lot(lot) for lot in lots],
     }
+    if min_milli is not None:
+        payload["min_milli"] = min_milli
     DATA_PATH.write_text(json.dumps(payload, indent=2) + "\n")
     write_highlights_page(lots)
     current_ids = {lot["id"] for lot in lots}
@@ -873,6 +929,11 @@ def main(argv: list[str] | None = None) -> None:
     args = parse_args(argv if argv is not None else sys.argv[1:])
     if args.yes and args.keep:
         raise SystemExit("Pass only one of --yes or --keep.")
+    if managed_by_lotledger():
+        raise SystemExit(
+            "Lotledger now publishes these pages. Open Lotledger, then Inventory > Website, "
+            "to add photos or change which parts are shown."
+        )
     if args.command == "photos":
         serve_photos(args.port)
         return

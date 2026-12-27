@@ -78,7 +78,6 @@ class SyncTests(unittest.TestCase):
         data = highlights.load_previous(highlights.DATA_PATH)
         by_id = {item["id"]: item for item in data}
         self.assertEqual(set(by_id), {"15", "20"})
-        self.assertEqual(by_id["15"]["price"], "$15.000")
         self.assertEqual(
             by_id["15"]["photos"],
             ["assets/parts/highlights/15_1.jpg", "assets/parts/highlights/15_2.PNG"],
@@ -137,7 +136,6 @@ class SyncTests(unittest.TestCase):
     def test_specific_lot_is_added_below_the_minimum_and_stays(self):
         highlights.sync(self.db, 10000, False, "9")
         data = {item["id"]: item for item in highlights.load_previous(highlights.DATA_PATH)}
-        self.assertEqual(data["9"]["price"], "$9.000")
         self.assertTrue(data["9"]["pinned"])
         listing = (highlights.SITE / "part-highlights.html").read_text()
         self.assertIn("Red Plate 1 x 1", listing)
@@ -196,7 +194,6 @@ class SyncTests(unittest.TestCase):
         kept = highlights.sync(self.db, 10000, False)
         self.assertEqual(kept["removed"], 0)
         data = {item["id"]: item for item in highlights.load_previous(highlights.DATA_PATH)}
-        self.assertEqual(data["15"]["price"], "$18.000")
         self.assertEqual(len(data["15"]["photos"]), 2)
         self.assertIn("20", data)
         self.assertTrue((self.photos / "20_1.jpg").is_file())
@@ -225,6 +222,48 @@ class SyncTests(unittest.TestCase):
         page = (highlights.PAGE_DIR / "15.html").read_text()
         self.assertIn("Built and displayed", page)
         self.assertNotIn("Closet", page)
+
+    def test_public_data_has_no_storage_remarks_or_prices(self):
+        conn = sqlite3.connect(self.db)
+        conn.execute("UPDATE store_inventory SET remarks = 'Closet' WHERE bl_inventory_id = '15'")
+        conn.commit()
+        conn.close()
+        highlights.sync(self.db, 10000, False)
+        text = highlights.DATA_PATH.read_text()
+        self.assertNotIn("Closet", text)
+        self.assertNotIn("remarks", text)
+        self.assertNotIn("price", text)
+
+    def test_lotledger_publish_replaces_the_site_and_stops_the_commands(self):
+        highlights.sync(self.db, 10000, False)
+        lot = {
+            "id": "15",
+            "item_no": "3001",
+            "title": "Black Brick 2 x 4",
+            "condition": "Used",
+            "qty": 2,
+            "remarks": "Closet",
+            "bricklink_url": "https://store.bricklink.com/",
+            "brickowl_url": "https://ganorabricks.brickowl.com/",
+            "photos": ["assets/parts/highlights/15_1.jpg"],
+            "photo_page": "highlights/15.html",
+        }
+        highlights.publish([lot], "abc")
+        self.assertTrue((self.photos / "15_1.jpg").is_file())
+        self.assertFalse((self.photos / "15_2.PNG").exists())
+        self.assertFalse((self.photos / "20_1.jpg").exists())
+        self.assertFalse((highlights.PAGE_DIR / "20.html").exists())
+        self.assertNotIn("Closet", highlights.DATA_PATH.read_text())
+        self.assertIn("See photos (1)", (self.site / "part-highlights.html").read_text())
+        with self.assertRaises(SystemExit):
+            highlights.main(["--db", str(self.db), "--yes"])
+
+        before = highlights.DATA_PATH.read_text()
+        with self.assertRaises(ValueError):
+            highlights.publish([{**lot, "photos": ["assets/parts/highlights/15_9.jpg"]}], "abc")
+        with self.assertRaises(ValueError):
+            highlights.publish([{**lot, "id": "../x"}], "abc")
+        self.assertEqual(highlights.DATA_PATH.read_text(), before)
 
     def test_clear_lot_photos_removes_only_that_lots_pictures(self):
         highlights.sync(self.db, 10000, False)
